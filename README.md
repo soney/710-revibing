@@ -80,6 +80,25 @@ or restore versions with the Source Control panel or `git log`. Run
 `git push` to save your work to GitHub. API keys are never committed: every
 `.env` file is ignored.
 
+### Iterating beyond the protocol
+
+The steps above follow the paper: you only report launch errors and rubric
+grades, so the score shows how far the paper alone gets you. Once you have that
+score, you can keep improving the app in your own words. Two ways:
+
+- **Codex sidebar.** The Codex extension opens in the sidebar and uses the same
+  key and model as `revibe`. Open it with **Codex: Open Codex Sidebar** from
+  the Command Palette if it is hidden. You can also write a comment in the
+  code describing a change, then click the Codex button that appears above the
+  comment.
+- **Terminal.** `revibe chat spellburst` opens Codex in the app folder, or run
+  `codex` yourself in any folder.
+
+`revibe chat` saves a version when you quit. Edits made in the sidebar are not
+saved automatically: run `revibe snapshot spellburst "what you changed"`. Write
+down which grading rounds came after free-form iteration, because those scores
+reflect your guidance as well as the paper.
+
 ### If the app needs an LLM
 
 Many recent UIST systems call a language model. Each project's `app/.env` gets

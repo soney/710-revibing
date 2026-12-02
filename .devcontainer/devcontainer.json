@@ -26,8 +26,12 @@
       "openFiles": ["README.md"]
     },
     "vscode": {
-      "extensions": ["ms-python.python", "tomoki1207.pdf"],
+      // openai.chatgpt is the Codex extension. It shares ~/.codex (key and
+      // U-M GPT Toolkit settings) with the codex CLI that post-create installs.
+      "extensions": ["ms-python.python", "tomoki1207.pdf", "openai.chatgpt"],
       "settings": {
+        "chatgpt.openOnStartup": true,
+        "chatgpt.commentCodeLensEnabled": true,
         "files.exclude": { "**/__pycache__": true },
         "remote.autoForwardPortsSource": "process"
       }

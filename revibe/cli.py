@@ -11,6 +11,9 @@ The steps mirror Figure 2 of Adar et al., "Revibing Code from Papers" (UIST '26)
     revibe score NAME             compute revibeability for the graded rubric
     revibe fix NAME           (7) aided revibe from the graded rubric -> version 2, 3, ...
 
+    revibe chat NAME              iterate in your own words (outside the protocol)
+    revibe snapshot NAME "msg"    commit the project after edits in the Codex sidebar
+
 Run `revibe help` for this list, `revibe status` to see where each project is.
 """
 
@@ -192,7 +195,7 @@ def run_codex(workdir: Path, text: str, interactive: bool = True) -> int:
     ensure_paper_copy(workdir)
     if interactive:
         cmd = ["codex", "--cd", str(workdir), "--sandbox", "danger-full-access",
-               "--ask-for-approval", "on-request", text]
+               "--ask-for-approval", "on-request"] + ([text] if text.strip() else [])
         say("\nStarting Codex. Answer its questions in the terminal; type /quit when it has finished.\n")
     else:
         cmd = ["codex", "exec", "--cd", str(workdir), "--skip-git-repo-check",
@@ -448,6 +451,21 @@ def cmd_fix(args: argparse.Namespace) -> None:
     say(f"\nRelaunch the system and grade it again: revibe grade {d.name} --new")
 
 
+def cmd_chat(args: argparse.Namespace) -> None:
+    d = project(args.name)
+    require_key()
+    write_app_env(d)
+    say("Free-form iteration: tell Codex what to change. This goes beyond the paper's")
+    say("protocol, so scores after this point measure your guidance as well as the paper.")
+    run_codex(d / "app", args.message or "")
+    log_step(d, "free-form iteration" + (f": {args.message[:60]}" if args.message else ""))
+
+
+def cmd_snapshot(args: argparse.Namespace) -> None:
+    d = project(args.name)
+    log_step(d, args.message or "manual snapshot")
+
+
 def cmd_status(args: argparse.Namespace) -> None:
     s = settings()
     say(f"API key: {'set (...' + s['key'][-4:] + ')' if s['key'] else 'missing: run `revibe keys`'}"
@@ -540,6 +558,16 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("name")
     p.add_argument("--force", action="store_true", help="run even if some tests are ungraded")
     p.set_defaults(fn=cmd_fix)
+
+    p = sub.add_parser("chat", help="open Codex in the app folder to iterate in your own words")
+    p.add_argument("name")
+    p.add_argument("message", nargs="?", help="optional first message")
+    p.set_defaults(fn=cmd_chat)
+
+    p = sub.add_parser("snapshot", help="commit the project folder now (e.g., after edits in the Codex sidebar)")
+    p.add_argument("name")
+    p.add_argument("message", nargs="?")
+    p.set_defaults(fn=cmd_snapshot)
 
     sub.add_parser("help", help="show this help").set_defaults(fn=lambda a: ap.print_help())
 
