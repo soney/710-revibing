@@ -185,22 +185,73 @@ def ensure_paper_copy(workdir: Path) -> None:
         shutil.copytree(src, workdir / "paper")
 
 
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+SESSION_ID = re.compile(r"session id:\s*([0-9a-f-]{36})")
+
+
+def _codex_turn(workdir: Path, text: str, session: str | None) -> tuple[int, str | None]:
+    """Run one non-interactive Codex turn, streaming its output. Returns (exit code, session id)."""
+    cmd = ["codex", "exec", "--cd", str(workdir), "--skip-git-repo-check",
+           "--dangerously-bypass-approvals-and-sandbox", "--color", "always"]
+    cmd += ["resume", session, text] if session else [text]
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, bufsize=1)
+    try:
+        for line in proc.stdout:
+            if line.startswith("Reading additional input from stdin"):
+                continue
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            if not session and (m := SESSION_ID.search(ANSI.sub("", line))):
+                session = m.group(1)
+        return proc.wait(), session
+    except KeyboardInterrupt:
+        proc.terminate()
+        proc.wait()
+        say("\n(Stopped Codex.)")
+        return 130, session
+
+
 def run_codex(workdir: Path, text: str, interactive: bool = True) -> int:
-    """Start Codex in workdir with text as the first message.
+    """Have Codex work in workdir, starting from text.
+
+    Codex works until it finishes its turn, then exits. If interactive, we then
+    ask whether you want to reply (to answer a question Codex asked, or to give
+    it something it needs); your reply continues the same Codex session. An
+    empty reply ends the step. With no starting text, we ask for a first message.
 
     The Codespace itself is the sandbox, so Codex may run commands with network
-    access (needed for npm/pip installs). Interactive sessions still let the
-    agent stop and ask you questions; answer them, then type /quit when done.
+    access (needed for npm/pip installs) without asking for approval.
     """
     ensure_paper_copy(workdir)
-    if interactive:
-        cmd = ["codex", "--cd", str(workdir), "--sandbox", "danger-full-access",
-               "--ask-for-approval", "on-request"] + ([text] if text.strip() else [])
-        say("\nStarting Codex. Answer its questions in the terminal; type /quit when it has finished.\n")
+    session, rc = None, 0
+    while True:
+        if not text.strip():
+            if not interactive:
+                return rc
+            text = _ask_reply(first=session is None)
+            if not text:
+                return rc
+        say(f"\nCodex is working in {workdir.relative_to(ROOT)}. This can take a while; "
+            "press Ctrl-C to stop it.\n")
+        rc, session = _codex_turn(workdir, text, session)
+        text = ""
+        if rc == 130 or (rc != 0 and session is None):
+            return rc
+
+
+def _ask_reply(first: bool) -> str:
+    bar = "-" * 70
+    if first:
+        say(f"\n{bar}\nWhat should Codex do? Type a message and press Enter (empty to cancel).")
     else:
-        cmd = ["codex", "exec", "--cd", str(workdir), "--skip-git-repo-check",
-               "--dangerously-bypass-approvals-and-sandbox", text]
-    return subprocess.call(cmd)
+        say(f"\n{bar}\nCodex has finished its turn (its last message is just above).")
+        say("If it asked you a question or needs something from you, type your reply and")
+        say("press Enter to continue. If it is done, just press Enter to finish this step.")
+    try:
+        return input("> ").strip()
+    except EOFError:
+        return ""
 
 
 def graded_files(d: Path) -> list[Path]:
@@ -530,7 +581,7 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("rubric", help="(2) generate the revibeability rubric")
     p.add_argument("name")
     p.add_argument("--force", action="store_true", help="regenerate an existing rubric")
-    p.add_argument("--interactive", action="store_true", help="watch Codex work instead of running headless")
+    p.add_argument("--interactive", action="store_true", help="let you reply to Codex after it finishes")
     p.set_defaults(fn=cmd_rubric)
 
     for name, fn, hlp in [("build", cmd_build, "(3) unaided revibe: build the system from the paper"),
