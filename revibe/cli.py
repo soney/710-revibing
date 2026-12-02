@@ -1,0 +1,557 @@
+"""revibe: reimplement an HCI system from its paper with Codex + U-M GPT Toolkit.
+
+The steps mirror Figure 2 of Adar et al., "Revibing Code from Papers" (UIST '26):
+
+    revibe new paper.pdf      (1) paper -> section markdown + images
+    revibe rubric NAME        (2) generate the revibeability rubric
+    revibe build NAME         (3) unaided revibe          -> version 0
+    revibe debug NAME         (4) paste launch errors, fix (repeat as needed)
+    revibe complete NAME      (5) add missing features    -> version 1
+    revibe grade NAME         (6) grade a fresh copy of the rubric by hand
+    revibe score NAME             compute revibeability for the graded rubric
+    revibe fix NAME           (7) aided revibe from the graded rubric -> version 2, 3, ...
+
+Run `revibe help` for this list, `revibe status` to see where each project is.
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PROMPTS = Path(__file__).resolve().parent / "prompts"
+PAPERS = ROOT / "papers"
+REVIBES = ROOT / "revibes"
+ENV_FILE = ROOT / ".env"
+
+BASE_URL = "https://api.toolkit.umgpt.umich.edu/v1"
+DEFAULT_MODEL = "gpt-5.6-terra"
+CODEX_HOME = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
+
+# ----------------------------------------------------------------- utilities
+
+
+def say(msg: str = "") -> None:
+    print(msg, flush=True)
+
+
+def die(msg: str) -> None:
+    print(f"revibe: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$", line)
+            if m:
+                out[m.group(1)] = m.group(2).strip().strip("'\"")
+    return out
+
+
+def set_env_vars(path: Path, values: dict[str, str], header: str = "") -> None:
+    """Set KEY=value lines in a .env file, keeping any other lines as they are."""
+    lines = path.read_text().splitlines() if path.exists() else ([header] if header else [])
+    remaining = dict(values)
+    for i, line in enumerate(lines):
+        m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+        if m and m.group(1) in remaining:
+            lines[i] = f"{m.group(1)}={remaining.pop(m.group(1))}"
+    lines += [f"{k}={v}" for k, v in remaining.items()]
+    path.write_text("\n".join(lines) + "\n")
+    path.chmod(0o600)
+
+
+def settings() -> dict[str, str]:
+    """API key + model: Codespaces secret / environment first, then ./.env."""
+    file_vals = read_env_file(ENV_FILE)
+    key = os.environ.get("UMGPT_API_KEY") or file_vals.get("UMGPT_API_KEY", "")
+    model = os.environ.get("UMGPT_MODEL") or file_vals.get("UMGPT_MODEL") or DEFAULT_MODEL
+    return {"key": key.strip(), "model": model.strip()}
+
+
+def configure_codex(quiet: bool = False) -> bool:
+    """Write ~/.codex/config.toml and auth.json for U-M GPT Toolkit (per ITS setup docs)."""
+    s = settings()
+    if not s["key"]:
+        if not quiet:
+            say("No U-M GPT Toolkit API key found. Run `revibe keys` to enter one.")
+        return False
+    CODEX_HOME.mkdir(parents=True, exist_ok=True)
+    auth = CODEX_HOME / "auth.json"
+    auth.write_text(json.dumps({"auth_mode": "apikey", "OPENAI_API_KEY": s["key"]}, indent=2) + "\n")
+    auth.chmod(0o600)
+    (CODEX_HOME / "config.toml").write_text(
+        "# Written by `revibe` from your UMGPT_API_KEY. Re-run `revibe keys` to change it.\n"
+        'model_provider = "toolkit"\n'
+        f'model = "{s["model"]}"\n'
+        "\n"
+        "[model_providers.toolkit]\n"
+        'name = "UM GPT Toolkit"\n'
+        f'base_url = "{BASE_URL}"\n'
+        "requires_openai_auth = true\n"
+        "\n"
+        f'[projects."{ROOT}"]\n'
+        'trust_level = "trusted"\n'
+    )
+    if not quiet:
+        say(f"Codex is configured for U-M GPT Toolkit (model {s['model']}).")
+    return True
+
+
+def require_key() -> dict[str, str]:
+    if not configure_codex(quiet=True):
+        die("no U-M GPT Toolkit API key yet. Run `revibe keys` first.")
+    if not shutil.which("codex"):
+        die("the codex CLI is not installed. Run `npm install -g @openai/codex`.")
+    return settings()
+
+
+def prompt(name: str, **fields: str) -> str:
+    text = (PROMPTS / f"{name}.md").read_text()
+    for k, v in fields.items():
+        text = text.replace("{" + k + "}", v)
+    return text.strip() + "\n"
+
+
+def project(name: str) -> Path:
+    d = REVIBES / name
+    if not d.is_dir():
+        known = ", ".join(sorted(p.name for p in REVIBES.iterdir() if p.is_dir())) or "none yet"
+        die(f"no revibe project named '{name}' (projects: {known}). Start one with `revibe new PAPER.pdf`.")
+    return d
+
+
+def meta(d: Path) -> dict:
+    f = d / "revibe.json"
+    return json.loads(f.read_text()) if f.exists() else {"name": d.name, "system_name": d.name, "log": []}
+
+
+def save_meta(d: Path, m: dict) -> None:
+    (d / "revibe.json").write_text(json.dumps(m, indent=2) + "\n")
+
+
+def log_step(d: Path, step: str) -> None:
+    m = meta(d)
+    m.setdefault("log", []).append(step)
+    save_meta(d, m)
+    snapshot(d, step)
+
+
+def snapshot(d: Path, step: str) -> None:
+    """Commit the project folder so every version can be compared or restored."""
+    if os.environ.get("REVIBE_NO_COMMIT"):
+        return
+    rel = d.relative_to(ROOT)
+    try:
+        subprocess.run(["git", "add", "-A", str(rel)], cwd=ROOT, check=True, capture_output=True)
+        r = subprocess.run(
+            ["git", "commit", "-q", "-m", f"revibe {d.name}: {step}", "--", str(rel)],
+            cwd=ROOT, capture_output=True, text=True,
+        )
+        if r.returncode == 0:
+            say(f"Snapshot committed: revibe {d.name}: {step}")
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        pass
+
+
+def write_app_env(d: Path) -> None:
+    """Give the revibed app an OpenAI-compatible endpoint (U-M GPT Toolkit)."""
+    s = settings()
+    (d / "app").mkdir(exist_ok=True)
+    set_env_vars(
+        d / "app" / ".env",
+        {"OPENAI_API_KEY": s["key"], "OPENAI_BASE_URL": BASE_URL, "OPENAI_MODEL": s["model"]},
+        header="# U-M GPT Toolkit (OpenAI-compatible). Written by `revibe`; never commit this file.",
+    )
+
+
+def ensure_paper_copy(workdir: Path) -> None:
+    """rubric/paper and app/paper are git-ignored copies of paper/; restore if missing."""
+    src = workdir.parent / "paper"
+    if src.is_dir() and not (workdir / "paper").exists():
+        shutil.copytree(src, workdir / "paper")
+
+
+def run_codex(workdir: Path, text: str, interactive: bool = True) -> int:
+    """Start Codex in workdir with text as the first message.
+
+    The Codespace itself is the sandbox, so Codex may run commands with network
+    access (needed for npm/pip installs). Interactive sessions still let the
+    agent stop and ask you questions; answer them, then type /quit when done.
+    """
+    ensure_paper_copy(workdir)
+    if interactive:
+        cmd = ["codex", "--cd", str(workdir), "--sandbox", "danger-full-access",
+               "--ask-for-approval", "on-request", text]
+        say("\nStarting Codex. Answer its questions in the terminal; type /quit when it has finished.\n")
+    else:
+        cmd = ["codex", "exec", "--cd", str(workdir), "--skip-git-repo-check",
+               "--dangerously-bypass-approvals-and-sandbox", text]
+    return subprocess.call(cmd)
+
+
+def graded_files(d: Path) -> list[Path]:
+    files = list((d / "rubric").glob("graded-*.md"))
+    return sorted(files, key=lambda p: int(re.search(r"(\d+)", p.stem).group(1)))
+
+
+# ----------------------------------------------------------------- commands
+
+
+def cmd_keys(args: argparse.Namespace) -> None:
+    current = settings()
+    if os.environ.get("UMGPT_API_KEY") and not args.force:
+        say("Your UMGPT_API_KEY comes from a Codespaces secret; using it.")
+        configure_codex()
+        return
+    if current["key"]:
+        say(f"A key is saved in .env (ending ...{current['key'][-4:]}). Enter a new one to replace it,")
+        say("or press Return to keep it.")
+    else:
+        say("Paste your U-M GPT Toolkit API key (Codex for the Classroom key).")
+        say("It is saved to .env in this Codespace, which git ignores.")
+    key = getpass.getpass("API key (input hidden): ").strip()
+    values = {}
+    if key:
+        values["UMGPT_API_KEY"] = key
+    if args.model:
+        values["UMGPT_MODEL"] = args.model
+    if values:
+        set_env_vars(ENV_FILE, values, header="# Local secrets for revibe. Ignored by git.")
+    configure_codex()
+    for d in REVIBES.iterdir():
+        if (d / "app").is_dir():
+            write_app_env(d)
+
+
+def cmd_check(args: argparse.Namespace) -> None:
+    require_key()
+    say("Asking the model to reply with OK ...")
+    rc = subprocess.call(["codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only",
+                          "--cd", str(ROOT), "Reply with the single word OK and nothing else."])
+    if rc == 0:
+        say("\nCodex reached U-M GPT Toolkit.")
+    else:
+        die("Codex could not reach U-M GPT Toolkit. Check your key with `revibe keys`.")
+
+
+def _name_from_pdf(pdf: Path) -> str:
+    try:
+        import pymupdf
+
+        with pymupdf.open(pdf) as doc:
+            title = (doc.metadata or {}).get("title") or ""
+    except Exception:
+        title = ""
+    # "Spellburst: A Node-based Interface ..." -> "spellburst"
+    base = title.split(":")[0] if ":" in title else pdf.stem
+    slug = re.sub(r"[^a-z0-9]+", "-", base.lower()).strip("-")
+    return slug[:40] or "paper"
+
+
+def cmd_new(args: argparse.Namespace) -> None:
+    from revibe.extract import extract
+
+    pdf = Path(args.pdf).expanduser().resolve()
+    if not pdf.exists():
+        die(f"cannot find {args.pdf}. Upload the PDF into the papers/ folder first.")
+    name = args.name or _name_from_pdf(pdf)
+    name = re.sub(r"[^A-Za-z0-9_-]+", "-", name).strip("-")
+    d = REVIBES / name
+    if d.exists() and not args.force:
+        die(f"revibes/{name} already exists. Pick another --name, or add --force to start over.")
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
+    shutil.copy2(pdf, d / "source.pdf")
+
+    say(f"Extracting {pdf.name} into revibes/{name}/paper ...")
+    files = extract(d / "source.pdf", d / "paper")
+    say(f"  {len(files)} section files, {len(list((d / 'paper' / 'images').iterdir()))} images, "
+        f"{len(list((d / 'paper' / 'pages').iterdir()))} page renders")
+
+    # The rubric agent and the coding agent each get their own copy of the paper,
+    # so the coding agent never sees the rubric during the unaided revibe.
+    shutil.copytree(d / "paper", d / "rubric" / "paper")
+    shutil.copytree(d / "paper", d / "app" / "paper")
+    if settings()["key"]:
+        write_app_env(d)
+
+    system_name = args.system or name.replace("-", " ").title()
+    save_meta(d, {"name": name, "system_name": system_name, "source": pdf.name, "log": ["new"]})
+    snapshot(d, "extracted paper")
+    say(f"\nCreated revibes/{name} (system name: {system_name}).")
+    say("Skim the section files in paper/ to check the extraction, then run:")
+    say(f"  revibe rubric {name}")
+
+
+def cmd_rubric(args: argparse.Namespace) -> None:
+    d = project(args.name)
+    require_key()
+    out = d / "rubric" / "interaction_validation.md"
+    if out.exists() and not args.force:
+        die(f"{out.relative_to(ROOT)} already exists. Add --force to regenerate it.")
+    say("Generating the revibeability rubric (this takes a few minutes) ...")
+    rc = run_codex(d / "rubric", prompt("rubric"), interactive=args.interactive)
+    if not out.exists():
+        die(f"Codex finished (exit {rc}) without writing {out.relative_to(ROOT)}. Try again.")
+    n = len(re.findall(r"^\s*\**Grade:?\**", out.read_text(), re.M | re.I))
+    say(f"\nRubric written to {out.relative_to(ROOT)} with {n} tests.")
+    log_step(d, "rubric")
+    say(f"Next: revibe build {d.name}")
+
+
+def cmd_build(args: argparse.Namespace) -> None:
+    d = project(args.name)
+    require_key()
+    write_app_env(d)
+    rc = run_codex(d / "app", prompt("build", system_name=meta(d)["system_name"]))
+    log_step(d, "unaided revibe (version 0)")
+    say(f"\nCodex exited ({rc}). Follow app/README.md to launch the system.")
+    say(f"If it fails to start, run `revibe debug {d.name}` and paste the errors.")
+    say(f"Once it launches, run `revibe complete {d.name}`.")
+
+
+def cmd_debug(args: argparse.Namespace) -> None:
+    d = project(args.name)
+    require_key()
+    if args.errors:
+        errors = Path(args.errors).read_text()
+    else:
+        say("Paste the error messages (from the terminal or the browser console),")
+        say("then press Ctrl-D on an empty line:")
+        errors = sys.stdin.read()
+    if not errors.strip():
+        die("no errors given.")
+    write_app_env(d)
+    run_codex(d / "app", prompt("debug", errors=errors.strip()))
+    log_step(d, "debug")
+
+
+def cmd_complete(args: argparse.Namespace) -> None:
+    d = project(args.name)
+    require_key()
+    write_app_env(d)
+    run_codex(d / "app", prompt("complete"))
+    log_step(d, "feature check (version 1)")
+    say(f"\nLaunch the system again, then grade it: revibe grade {d.name}")
+
+
+def cmd_grade(args: argparse.Namespace) -> None:
+    d = project(args.name)
+    rubric = d / "rubric" / "interaction_validation.md"
+    if not rubric.exists():
+        die(f"no rubric yet. Run `revibe rubric {d.name}` first.")
+    existing = graded_files(d)
+    if existing and not args.new:
+        target = existing[-1]
+        say(f"Continuing {target.relative_to(ROOT)} (use --new to start the next round).")
+    else:
+        target = d / "rubric" / f"graded-{len(existing) + 1}.md"
+        shutil.copy2(rubric, target)
+        say(f"Created {target.relative_to(ROOT)} from the blank rubric.")
+    say("\nFor every test: follow the steps in the running app, describe what you saw under")
+    say("'Observed result', and write FULL, PARTIAL, or FAIL after **Grade:**.")
+    say(f"When you are done: revibe score {d.name}")
+    if shutil.which("code"):
+        subprocess.call(["code", str(target)])
+
+
+GRADE_LINE = re.compile(r"^\s*[-*>]*\s*\**\s*grade\s*\**\s*:\s*\**\s*(.*)$", re.I)
+TEST_HEAD = re.compile(r"^#{2,6}\s+(.*\S)")
+
+
+def parse_grades(path: Path) -> list[tuple[str, str]]:
+    """Return [(test heading, 'full'|'partial'|'fail'|'')] for each Grade: line."""
+    results, heading = [], "?"
+    for line in path.read_text().splitlines():
+        if (h := TEST_HEAD.match(line)):
+            heading = re.sub(r"[*`]", "", h.group(1))
+        elif (g := GRADE_LINE.match(line)) and heading != "?":
+            v = re.sub(r"[*_`\[\]]", "", g.group(1)).strip().lower()
+            if v.startswith(("full", "pass", "success")):
+                grade = "full"
+            elif v.startswith("partial"):
+                grade = "partial"
+            elif v.startswith("fail"):
+                grade = "fail"
+            else:
+                grade = ""
+            results.append((heading, grade))
+    return results
+
+
+def score(grades: list[tuple[str, str]]) -> dict:
+    """Revibeability = (2|success| + 1|partial| + 0|failure|) / (2|all|)  (Adar et al., Sec. 3)."""
+    c = {k: sum(1 for _, g in grades if g == k) for k in ("full", "partial", "fail", "")}
+    graded = c["full"] + c["partial"] + c["fail"]
+    total = len(grades)
+    value = (2 * c["full"] + c["partial"]) / (2 * total) if total else 0.0
+    return {"tests": total, "full": c["full"], "partial": c["partial"], "fail": c["fail"],
+            "ungraded": c[""], "graded": graded, "revibeability": round(value, 3)}
+
+
+def cmd_score(args: argparse.Namespace) -> None:
+    d = project(args.name)
+    files = graded_files(d)
+    if not files:
+        die(f"nothing graded yet. Run `revibe grade {d.name}`.")
+    rows = []
+    for f in files:
+        grades = parse_grades(f)
+        s = score(grades)
+        rows.append((f, s))
+        if f == files[-1] or args.all:
+            say(f"\n{f.relative_to(ROOT)}")
+            say(f"  tests {s['tests']}: {s['full']} full, {s['partial']} partial, "
+                f"{s['fail']} fail, {s['ungraded']} not graded yet")
+            say(f"  revibeability = {s['revibeability']:.3f}"
+                + ("  (ungraded tests count as failures)" if s["ungraded"] else ""))
+            if s["ungraded"]:
+                missing = [h for h, g in grades if not g]
+                say("  still to grade: " + ", ".join(missing[:8]) + (" ..." if len(missing) > 8 else ""))
+    if len(rows) > 1:
+        say("\nAll rounds: " + "  ".join(f"{f.stem}={s['revibeability']:.3f}" for f, s in rows))
+    m = meta(d)
+    m["scores"] = {f.stem: s for f, s in rows}
+    save_meta(d, m)
+
+
+def cmd_fix(args: argparse.Namespace) -> None:
+    d = project(args.name)
+    require_key()
+    files = graded_files(d)
+    if not files:
+        die(f"nothing graded yet. Run `revibe grade {d.name}` first.")
+    graded = files[-1]
+    s = score(parse_grades(graded))
+    if s["ungraded"] and not args.force:
+        die(f"{graded.name} still has {s['ungraded']} ungraded tests. Finish grading or add --force.")
+    fb = d / "app" / "feedback"
+    fb.mkdir(exist_ok=True)
+    target = fb / f"rubric-{graded.stem.split('-')[-1]}.md"
+    shutil.copy2(graded, target)
+    write_app_env(d)
+    run_codex(d / "app", prompt("fix", rubric_path=str(target.relative_to(d / "app"))))
+    n = int(graded.stem.split("-")[-1]) + 1
+    log_step(d, f"aided revibe from {graded.stem} (version {n})")
+    say(f"\nRelaunch the system and grade it again: revibe grade {d.name} --new")
+
+
+def cmd_status(args: argparse.Namespace) -> None:
+    s = settings()
+    say(f"API key: {'set (...' + s['key'][-4:] + ')' if s['key'] else 'missing: run `revibe keys`'}"
+        f"   model: {s['model']}   codex: {'installed' if shutil.which('codex') else 'missing'}")
+    projects = sorted(p for p in REVIBES.iterdir() if p.is_dir()) if REVIBES.exists() else []
+    pdfs = sorted(PAPERS.glob("*.pdf")) if PAPERS.exists() else []
+    if pdfs:
+        say("\nPapers: " + ", ".join(p.name for p in pdfs))
+    if not projects:
+        say("\nNo projects yet. Upload a PDF to papers/ and run: revibe new papers/<file>.pdf")
+        return
+    say("")
+    for d in projects:
+        m = meta(d)
+        app = d / "app"
+        has_app = app.is_dir() and any(p.name not in {"paper", ".env", "feedback"} for p in app.iterdir())
+        rubric = (d / "rubric" / "interaction_validation.md").exists()
+        graded = graded_files(d)
+        last = (m.get("log") or ["?"])[-1]
+        sc = m.get("scores", {})
+        scores = "  ".join(f"{k}={v['revibeability']:.2f}" for k, v in sc.items())
+        if not rubric:
+            nxt = f"revibe rubric {d.name}"
+        elif not has_app:
+            nxt = f"revibe build {d.name}"
+        elif not graded:
+            nxt = f"revibe complete {d.name}, then revibe grade {d.name}"
+        else:
+            nxt = f"revibe score {d.name} / revibe fix {d.name}"
+        say(f"{d.name}  ({m.get('system_name')})")
+        say(f"  last step: {last}" + (f"   scores: {scores}" if scores else ""))
+        say(f"  next: {nxt}")
+
+
+# ----------------------------------------------------------------- main
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="revibe", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("keys", help="enter or change your U-M GPT Toolkit API key")
+    p.add_argument("--model", help=f"model name (default {DEFAULT_MODEL})")
+    p.add_argument("--force", action="store_true", help="save a key even if a Codespaces secret is set")
+    p.set_defaults(fn=cmd_keys)
+
+    sub.add_parser("configure", help="(re)write the Codex config from your key").set_defaults(
+        fn=lambda a: configure_codex(quiet=a.quiet))
+    sub.choices["configure"].add_argument("--quiet", action="store_true")
+
+    sub.add_parser("check", help="test that Codex can reach U-M GPT Toolkit").set_defaults(fn=cmd_check)
+    sub.add_parser("status", help="list projects and what to do next").set_defaults(fn=cmd_status)
+
+    p = sub.add_parser("new", help="(1) start a project from a paper PDF")
+    p.add_argument("pdf")
+    p.add_argument("--name", help="short folder name, e.g. spellburst")
+    p.add_argument("--system", help="system name used in the build prompt, e.g. Spellburst")
+    p.add_argument("--force", action="store_true", help="replace an existing project")
+    p.set_defaults(fn=cmd_new)
+
+    p = sub.add_parser("rubric", help="(2) generate the revibeability rubric")
+    p.add_argument("name")
+    p.add_argument("--force", action="store_true", help="regenerate an existing rubric")
+    p.add_argument("--interactive", action="store_true", help="watch Codex work instead of running headless")
+    p.set_defaults(fn=cmd_rubric)
+
+    for name, fn, hlp in [("build", cmd_build, "(3) unaided revibe: build the system from the paper"),
+                          ("complete", cmd_complete, "(5) feature check: add missing features")]:
+        p = sub.add_parser(name, help=hlp)
+        p.add_argument("name")
+        p.set_defaults(fn=fn)
+
+    p = sub.add_parser("debug", help="(4) give Codex the errors that stop the app from launching")
+    p.add_argument("name")
+    p.add_argument("--errors", help="read the errors from this file instead of pasting them")
+    p.set_defaults(fn=cmd_debug)
+
+    p = sub.add_parser("grade", help="(6) open a copy of the rubric to grade by hand")
+    p.add_argument("name")
+    p.add_argument("--new", action="store_true", help="start the next grading round")
+    p.set_defaults(fn=cmd_grade)
+
+    p = sub.add_parser("score", help="compute revibeability from the graded rubric(s)")
+    p.add_argument("name")
+    p.add_argument("--all", action="store_true", help="show details for every round")
+    p.set_defaults(fn=cmd_score)
+
+    p = sub.add_parser("fix", help="(7) aided revibe: fix what the graded rubric reports")
+    p.add_argument("name")
+    p.add_argument("--force", action="store_true", help="run even if some tests are ungraded")
+    p.set_defaults(fn=cmd_fix)
+
+    sub.add_parser("help", help="show this help").set_defaults(fn=lambda a: ap.print_help())
+
+    args = ap.parse_args(argv)
+    REVIBES.mkdir(exist_ok=True)
+    if not getattr(args, "fn", None):
+        ap.print_help()
+        say("")
+        cmd_status(args)
+        return
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,123 @@
+# Revibing HCI systems from papers
+
+This repository is a GitHub Codespace for **revibing**: rebuilding an interactive
+system using only the paper that describes it, with a coding agent doing all of
+the programming. You upload a paper PDF, and the `revibe` command walks you
+through the procedure from Adar et al., *Revibing Code from Papers:
+Reimplementing HCI Artifacts* (UIST '26,
+[doi:10.1145/3830398.3830627](https://doi.org/10.1145/3830398.3830627)).
+
+The coding agent is [Codex](https://github.com/openai/codex), connected to the
+**U-M GPT Toolkit** with your own API key. You never edit the code yourself. Your
+job is to answer the agent's questions, launch what it builds, and grade it
+against a rubric.
+
+## 1. Get your API key
+
+Retrieve your **Codex for the Classroom** API key from the U-M GPT Toolkit (ITS
+creates one for each student enrolled in the Canvas course). Keep it private: it
+is billed to the course.
+
+## 2. Create your Codespace
+
+1. On this repository's GitHub page, click **Use this template → Create a new
+   repository** (or **Fork**), so you have your own copy to commit to.
+2. In your copy, click **Code → Codespaces → ⋯ → New with options**.
+3. On the options page, paste your key into the **UMGPT_API_KEY** field and
+   click **Create codespace**. GitHub stores it as a Codespaces secret for this
+   repository, so you only do this once.
+
+Skipped the key field? Open a terminal in the Codespace and run `revibe keys`,
+which saves the key to a `.env` file that git ignores. You can also add a secret
+named `UMGPT_API_KEY` at <https://github.com/settings/codespaces>. A new secret
+reaches a running Codespace only after you restart it.
+
+Setup takes a few minutes the first time. When it finishes, open a terminal
+(**Terminal → New Terminal**) and check the connection:
+
+```
+revibe check
+```
+
+You should see `OK`.
+
+## 3. Revibe a paper
+
+Drag the paper's PDF from your computer into the `papers/` folder in the file
+explorer. Then follow the steps below. Run `revibe` with no arguments at any time
+to see where each project stands and what to run next.
+
+| Step | Command | What happens |
+|---|---|---|
+| 1 | `revibe new papers/spellburst.pdf --name spellburst --system Spellburst` | Splits the paper into one markdown file per section, plus its images and a picture of every page, under `revibes/spellburst/paper/`. Skim them to make sure the text came through. |
+| 2 | `revibe rubric spellburst` | Codex reads the paper and writes `rubric/interaction_validation.md`: a list of manual tests, each with steps and what counts as full success, partial success, or failure. Read it before you go on. |
+| 3 | `revibe build spellburst` | **Unaided revibe.** Codex builds the system from the paper in `app/`. It may ask you questions or for permission to install packages. Answer from a quick read of the paper, and take its suggested option when you are unsure. Type `/quit` when it says it is done. |
+| 4 | `revibe debug spellburst` | Launch the app as `app/README.md` says. If it will not start, run this, paste the error messages, and press Ctrl-D. Repeat until the app launches (usually 1–3 times). Report only errors that stop the app from starting, not bugs you notice. |
+| 5 | `revibe complete spellburst` | Asks Codex to compare its implementation with the paper and add anything missing. This produces version 1. |
+| 6 | `revibe grade spellburst` | Opens a fresh copy of the rubric (`rubric/graded-1.md`). Do each test in the running app, write what you saw under **Observed result**, and write `FULL`, `PARTIAL`, or `FAIL` after **Grade:**. |
+| 7 | `revibe score spellburst` | Computes revibeability for your graded rubric. |
+| 8 | `revibe fix spellburst` | **Aided revibe.** Hands your graded rubric to Codex to fix what failed (version 2). Then `revibe grade spellburst --new`, grade again, `revibe score`, and `revibe fix` again for version 3. |
+
+Revibeability is the score from the paper:
+
+```
+revibeability = (2 × full + 1 × partial + 0 × fail) / (2 × number of tests)
+```
+
+`revibe score spellburst --all` lists the score from every grading round.
+
+### Seeing the app
+
+When the app starts a web server, the Codespace forwards its port and VS Code
+shows a notification with **Open in Browser**. The **Ports** tab (next to
+Terminal) lists every forwarded port if you miss it.
+
+### Saved versions
+
+After each step, `revibe` commits the project folder to git
+(`revibe spellburst: unaided revibe (version 0)`, and so on), so you can compare
+or restore versions with the Source Control panel or `git log`. Run
+`git push` to save your work to GitHub. API keys are never committed: every
+`.env` file is ignored.
+
+### If the app needs an LLM
+
+Many recent UIST systems call a language model. Each project's `app/.env` gets
+your key and an OpenAI-compatible endpoint (`OPENAI_BASE_URL`, `OPENAI_API_KEY`,
+`OPENAI_MODEL`) pointing at the U-M GPT Toolkit, and the build prompt tells Codex
+to use them. Systems that need a GPU or a model you can't reach (for example,
+local Stable Diffusion) may not be revibeable here. The paper reports this for
+PromptPaint, and that result is worth writing up.
+
+## What's in this repository
+
+```
+.devcontainer/      Codespace setup: Python 3.12, Node, Codex CLI, PyMuPDF4LLM
+bin/revibe          the command
+revibe/extract.py   PDF → section markdown + images + page renders (step 1)
+revibe/prompts/     the prompts from the paper, one file per step
+revibe/cli.py       everything else
+papers/             put PDFs here
+revibes/            one folder per project (see revibes/README.md)
+```
+
+The prompts in `revibe/prompts/` are the ones published in the paper, with three
+additions: the rubric has a `**Grade:**` line per test so it can be scored
+automatically, the build prompt names the U-M GPT Toolkit endpoint in `.env`, and
+the build prompt says it is running in a Codespace. Edit them to try other
+prompts. The mage and B2 cases in the paper show that the line "Create this as a
+web app if you can" decides whether you get a web app or a Jupyter extension.
+
+## Changing the model or key
+
+```
+revibe keys                  # replace the key saved in .env
+revibe keys --model NAME     # use another U-M GPT Toolkit model
+revibe status                # show which key (last 4 characters) and model are in use
+```
+
+`revibe` writes `~/.codex/config.toml` and `~/.codex/auth.json` following ITS's
+*Codex Setup for Mac/Linux* instructions, so you can also run `codex` directly in
+any folder.
+
+Problems with the key or the Toolkit itself go to the ITS AI Services Team.

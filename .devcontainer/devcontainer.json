@@ -1,0 +1,36 @@
+{
+  "name": "SI 710 Revibing",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "lts" }
+  },
+
+  // GitHub shows this field on the "New codespace with options" page so you
+  // can paste your key before the Codespace starts. You can also add it later
+  // as a Codespaces secret, or run `revibe keys` inside the Codespace.
+  "secrets": {
+    "UMGPT_API_KEY": {
+      "description": "Your U-M GPT Toolkit API key (the Codex for the Classroom key for SI 710)."
+    }
+  },
+
+  "remoteEnv": {
+    "PATH": "${containerWorkspaceFolder}/bin:${containerEnv:PATH}"
+  },
+
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "postStartCommand": "bin/revibe configure --quiet || true",
+
+  "customizations": {
+    "codespaces": {
+      "openFiles": ["README.md"]
+    },
+    "vscode": {
+      "extensions": ["ms-python.python", "tomoki1207.pdf"],
+      "settings": {
+        "files.exclude": { "**/__pycache__": true },
+        "remote.autoForwardPortsSource": "process"
+      }
+    }
+  }
+}
