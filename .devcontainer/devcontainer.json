@@ -19,9 +19,12 @@
   },
 
   "postCreateCommand": "bash .devcontainer/post-create.sh",
+  // Open the editor only after post-create has written ~/.codex, so the Codex
+  // extension starts with the U-M GPT Toolkit settings instead of OpenAI sign-in.
+  "waitFor": "postCreateCommand",
   "postStartCommand": "bin/revibe configure --quiet || true",
   // Extensions that are not on the Marketplace ship as .vsix files (see the script).
-  "postAttachCommand": "bash .devcontainer/install-extensions.sh",
+  "postAttachCommand": "bin/revibe configure --quiet; bash .devcontainer/install-extensions.sh",
 
   "customizations": {
     "codespaces": {

@@ -97,6 +97,10 @@ def configure_codex(quiet: bool = False) -> bool:
         "# Written by `revibe` from your UMGPT_API_KEY. Re-run `revibe keys` to change it.\n"
         'model_provider = "toolkit"\n'
         f'model = "{s["model"]}"\n'
+        "# Use the API key in auth.json (no ChatGPT sign-in, no OS keychain), for both\n"
+        "# the codex CLI and the Codex editor extension.\n"
+        'forced_login_method = "api"\n'
+        'cli_auth_credentials_store = "file"\n'
         "\n"
         "[model_providers.toolkit]\n"
         'name = "UM GPT Toolkit"\n'
@@ -282,7 +286,9 @@ def cmd_keys(args: argparse.Namespace) -> None:
         values["UMGPT_MODEL"] = args.model
     if values:
         set_env_vars(ENV_FILE, values, header="# Local secrets for revibe. Ignored by git.")
-    configure_codex()
+    if configure_codex():
+        say("If the Codex sidebar is open, run 'Developer: Reload Window' from the Command")
+        say("Palette so it picks up the key.")
     for d in REVIBES.iterdir():
         if (d / "app").is_dir():
             write_app_env(d)
@@ -519,8 +525,11 @@ def cmd_snapshot(args: argparse.Namespace) -> None:
 
 def cmd_status(args: argparse.Namespace) -> None:
     s = settings()
+    cfg = CODEX_HOME / "config.toml"
+    toolkit = cfg.exists() and BASE_URL in cfg.read_text() and (CODEX_HOME / "auth.json").exists()
     say(f"API key: {'set (...' + s['key'][-4:] + ')' if s['key'] else 'missing: run `revibe keys`'}"
-        f"   model: {s['model']}   codex: {'installed' if shutil.which('codex') else 'missing'}")
+        f"   model: {s['model']}   codex: {'installed' if shutil.which('codex') else 'missing'}"
+        f"   codex config: {'U-M GPT Toolkit' if toolkit else 'NOT set up (run `revibe keys`)'}")
     projects = sorted(p for p in REVIBES.iterdir() if p.is_dir()) if REVIBES.exists() else []
     pdfs = sorted(PAPERS.glob("*.pdf")) if PAPERS.exists() else []
     if pdfs:

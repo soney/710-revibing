@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Wrapper so `codex` typed in a terminal always uses the U-M GPT Toolkit setup:
+# refresh ~/.codex from UMGPT_API_KEY (Codespaces secret or .env), then run the
+# real codex CLI installed by npm.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+"$here/revibe" configure --quiet >/dev/null 2>&1 || true
+real=""
+IFS=: read -ra dirs <<< "$PATH"
+for d in "${dirs[@]}"; do
+  [ "$(cd "$d" 2>/dev/null && pwd)" = "$here" ] && continue
+  if [ -x "$d/codex" ]; then real="$d/codex"; break; fi
+done
+if [ -z "$real" ]; then
+  echo "codex is not installed. Run: npm install -g @openai/codex" >&2
+  exit 127
+fi
+exec "$real" "$@"

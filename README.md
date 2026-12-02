@@ -144,7 +144,10 @@ revibe status                # show which key (last 4 characters) and model are 
 ```
 
 `revibe` writes `~/.codex/config.toml` and `~/.codex/auth.json` following ITS's
-*Codex Setup for Mac/Linux* instructions, so you can also run `codex` directly in
-any folder.
+*Codex Setup for Mac/Linux* instructions. The `codex` command and the Codex
+sidebar both use them. Typing `codex` refreshes them from your key first, so it
+always goes through the U-M GPT Toolkit. If the Codex sidebar asks you to sign
+in, run `revibe keys`, then **Developer: Reload Window** from the Command Palette.
+`revibe status` shows whether Codex is set up for the Toolkit.
 
 Problems with the key or the Toolkit itself go to the ITS AI Services Team.
