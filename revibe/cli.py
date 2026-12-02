@@ -33,7 +33,7 @@ REVIBES = ROOT / "revibes"
 ENV_FILE = ROOT / ".env"
 
 BASE_URL = "https://api.toolkit.umgpt.umich.edu/v1"
-DEFAULT_MODEL = "gpt-5.6-terra"
+DEFAULT_MODEL = "gpt-6-luna"
 CODEX_HOME = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
 
 # ----------------------------------------------------------------- utilities
