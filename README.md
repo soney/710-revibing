@@ -99,6 +99,13 @@ saved automatically: run `revibe snapshot spellburst "what you changed"`. Write
 down which grading rounds came after free-form iteration, because those scores
 reflect your guidance as well as the paper.
 
+### Downloading your work
+
+To download a project (for example, to submit it), right-click its folder in the
+Explorer, such as `revibes/spellburst`, and choose **Download as Zip**. You can
+select several files or folders first. If `app/` contains `node_modules/` or a
+Python `.venv/`, the zip will be large: select just the files you need instead.
+
 ### If the app needs an LLM
 
 Many recent UIST systems call a language model. Each project's `app/.env` gets
@@ -111,7 +118,8 @@ PromptPaint, and that result is worth writing up.
 ## What's in this repository
 
 ```
-.devcontainer/      Codespace setup: Python 3.12, Node, Codex CLI, PyMuPDF4LLM
+.devcontainer/      Codespace setup: Python 3.12, Node, Codex CLI, PyMuPDF4LLM,
+                    and the Codex and Download-as-Zip editor extensions
 bin/revibe          the command
 revibe/extract.py   PDF → section markdown + images + page renders (step 1)
 revibe/prompts/     the prompts from the paper, one file per step
