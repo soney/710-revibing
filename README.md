@@ -7,6 +7,10 @@ through the procedure from Adar et al., *Revibing Code from Papers:
 Reimplementing HCI Artifacts* (UIST '26,
 [doi:10.1145/3830398.3830627](https://doi.org/10.1145/3830398.3830627)).
 
+It can also run the other direction: build a new system from your idea, have
+Codex write a CHI 2027 paper about it, and get simulated CHI reviews (see
+[section 4](#4-build-a-new-system-from-an-idea-and-write-a-chi-paper)).
+
 The coding agent is [Codex](https://github.com/openai/codex), connected to the
 **U-M GPT Toolkit** with your own API key. You never edit the code yourself. Your
 job is to answer the agent's questions, launch what it builds, and grade it
@@ -115,17 +119,69 @@ to use them. Systems that need a GPU or a model you can't reach (for example,
 local Stable Diffusion) may not be revibeable here. The paper reports this for
 PromptPaint, and that result is worth writing up.
 
+## 4. Build a new system from an idea and write a CHI paper
+
+Revibing starts from someone else's paper. This pipeline runs the other way:
+you describe an idea, Codex builds the system, then Codex writes a CHI 2027
+paper about it, which simulated reviewers then review.
+
+| Step | Command | What happens |
+|---|---|---|
+| 1 | `revibe idea sketchy` | Creates `ideas/sketchy/idea.md` and opens it. Describe the system: what it does, who it is for, the key interactions, and the research question. Codex reads only this file. (Or pass the idea directly: `revibe idea sketchy "A tool that ..."`.) |
+| 2 | `revibe make sketchy` | Codex builds the system in `app/`, and records its design decisions in `DESIGN.md` and how it built the system in `BUILD_LOG.md`. Launch it, use `revibe debug` for launch errors and `revibe chat` to change it in your own words. |
+| 3 | `revibe write sketchy` | Codex writes a CHI 2027 paper in `paper/`, starting from the CHI template, and compiles `paper/main.pdf`. Add `--notes my-notes.md` to give it your own observations of the system. |
+| 4 | `revibe review sketchy` | Three simulated external reviewers each review the PDF on their own, then a simulated Associate Chair (AC) reads the paper and the reviews and writes a meta-review. Results go in `reviews/round-1/`, with a summary of the recommendations and the first-round outcome CHI 2027's rules would give. |
+| 5 | `revibe revise sketchy` | Codex revises the paper in response to the latest reviews and writes `paper/RESPONSE.md`. Then `revibe review sketchy` again for round 2. |
+
+`revibe pdf sketchy` recompiles the paper after you edit `main.tex` yourself.
+
+**What Codex will not do.** The paper never reports results that do not exist.
+Codex may run real technical evaluations (tests, benchmarks, walkthroughs) and
+keeps their scripts and output in `paper/evidence/`. Anything that needs
+participants, such as a user study, is described as a study design, with its
+results left as red **PLACEHOLDER** text. References Codex is not sure of are
+marked `VERIFY` in `references.bib`. `revibe pdf` counts both. A real CHI
+submission with placeholders would be desk rejected: they show you exactly
+what evidence the paper still needs. The paper's implementation section says
+the system was built by an AI coding agent, as ACM's authorship policy
+requires.
+
+**Reviewing other papers.** `revibe review papers/my-draft.pdf` reviews any
+PDF, with results in `reviews/<paper>/`. `revibe review spellburst` reviews a
+revibe project's source paper. Only review papers you are allowed to share
+with an AI service, such as your own drafts or published papers. Never use it
+on a paper you were asked to review for a conference: ACM's peer review policy
+forbids uploading a confidential submission to an AI tool.
+
+**The CHI 2027 rules.** `chi2027/README.md` summarizes the format, length,
+anonymity, and review process, with links to the official pages. Codex uses
+two skills in `.agents/skills/`: `chi-paper` for writing and `chi-review` for
+reviewing. The `chi-review` skill tells reviewers to tie every criticism to a
+specific claim and to avoid generic comments; its
+`references/specificity.md` lists the generic comments. You can also use
+the skills in the Codex sidebar, e.g. "Use the chi-review skill to review
+this draft."
+
+Simulated reviews are a language model's output, not CHI's judgment. Read
+them as you would any review: which points could only have been written about
+this paper?
+
 ## What's in this repository
 
 ```
 .devcontainer/      Codespace setup: Python 3.12, Node, Codex CLI, PyMuPDF4LLM,
-                    and the Codex and Download-as-Zip editor extensions
+                    Tectonic (LaTeX), and the Codex and Download-as-Zip extensions
+.agents/skills/     Codex skills: chi-paper (writing) and chi-review (reviewing)
 bin/revibe          the command
+chi2027/            CHI 2027 rules and the LaTeX template
 revibe/extract.py   PDF → section markdown + images + page renders (step 1)
-revibe/prompts/     the prompts from the paper, one file per step
+revibe/prompts/     the prompts from the paper, one file per step, plus the
+                    prompts for the idea pipeline (make, write, review, meta, revise)
 revibe/cli.py       everything else
 papers/             put PDFs here
-revibes/            one folder per project (see revibes/README.md)
+revibes/            one folder per revibe project (see revibes/README.md)
+ideas/              one folder per idea project (see ideas/README.md)
+reviews/            simulated reviews of PDFs (see reviews/README.md)
 ```
 
 The prompts in `revibe/prompts/` are the ones published in the paper, with three

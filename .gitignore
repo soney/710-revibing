@@ -21,3 +21,16 @@ build/
 # Each revibe project keeps paper/ once; the copies handed to the agents are rebuilt by `revibe`
 revibes/*/rubric/paper/
 revibes/*/app/paper/
+
+# Simulated reviewers' working folders (paper copies and Codex logs)
+**/.work/
+
+# LaTeX build files (main.pdf itself is kept)
+*.aux
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.out
+*.synctex.gz
+*.xdv

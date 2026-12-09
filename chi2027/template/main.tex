@@ -1,0 +1,109 @@
+%% CHI 2027 Papers submission, using the ACM acmart class.
+%%
+%% Submissions are anonymous and use acmart's single-column review format:
+%%   manuscript  single-column format required for review
+%%   review      adds line numbers so reviewers can refer to specific lines
+%%   anonymous   hides author names and affiliations
+%% Accepted papers are later converted to the two-column ACM format through
+%% ACM's TAPS system; you do not need to produce that format to submit.
+%%
+%% Length: 5,000-8,000 words of main text are encouraged (references,
+%% captions, and appendices do not count). See chi2027/README.md and the
+%% chi-paper skill (.agents/skills/chi-paper) for the CHI 2027 rules.
+\documentclass[manuscript,review,anonymous]{acmart}
+
+%% Markers for what does not exist yet. Every one must be gone before a real
+%% submission: replace it with evidence, or cut the claim that needs it.
+\newcommand{\placeholder}[1]{\textcolor{red}{\textbf{[PLACEHOLDER:} #1\textbf{]}}}
+\newcommand{\figplaceholder}[1]{%
+  \fbox{\parbox{0.9\linewidth}{\centering\vspace{3em}%
+  \textcolor{red}{\textbf{FIGURE PLACEHOLDER}}\\[0.5em]#1\vspace{3em}}}}
+
+%% Rights information. ACM supplies the final values after acceptance.
+\setcopyright{acmlicensed}
+\copyrightyear{2027}
+\acmYear{2027}
+\acmDOI{XXXXXXX.XXXXXXX}
+\acmConference[CHI '27]{Proceedings of the 2027 CHI Conference on Human Factors in Computing Systems}{May 10--14, 2027}{Pittsburgh, PA, USA}
+\acmISBN{978-1-4503-XXXX-X/2027/05}
+
+\begin{document}
+
+\title{Title: What the System Does, and What We Learned}
+
+%% Authors are hidden by the `anonymous` option, but list them anyway:
+%% the final version needs them. Never put identifying text anywhere else.
+\author{Anonymous Author(s)}
+\affiliation{%
+  \institution{Anonymous Institution}
+  \city{City}
+  \country{Country}}
+\email{anonymous@example.com}
+
+\renewcommand{\shortauthors}{Anonymous et al.}
+
+\begin{abstract}
+  One paragraph of 150 words or fewer (a CHI 2027 rule). State the problem,
+  what you built, how you evaluated it, and what the reader learns. Do not
+  promise results the paper does not report.
+\end{abstract}
+
+%% Generate the CCS concepts at https://dl.acm.org/ccs and paste the output.
+\begin{CCSXML}
+<ccs2012>
+   <concept>
+       <concept_id>10003120.10003121.10003129</concept_id>
+       <concept_desc>Human-centered computing~Interactive systems and tools</concept_desc>
+       <concept_significance>500</concept_significance>
+       </concept>
+ </ccs2012>
+\end{CCSXML}
+\ccsdesc[500]{Human-centered computing~Interactive systems and tools}
+
+\keywords{Keyword one, Keyword two, Keyword three}
+
+%% Optional teaser figure under the title. Every figure needs \Description
+%% (alt text for screen readers) as well as a caption.
+\begin{teaserfigure}
+  \centering
+  \figplaceholder{What the teaser must show.}
+  \caption{A caption that states what the reader should notice.}
+  \Description{Alt text: describe the figure's content for someone who cannot see it.}
+  \label{fig:teaser}
+\end{teaserfigure}
+
+\maketitle
+
+\section{Introduction}
+The problem, why it matters, the gap in prior work, and the contribution~\cite{olsen2007evaluating}.
+End with a short list of contributions, each one a claim the paper supports.
+
+\section{Related Work}
+Organize by idea, not by paper. For each thread, say how this work differs.
+
+\section{The System}
+What the system does and how a user works with it, with figures.
+
+\section{Implementation}
+How it is built. Describe any use of AI in conducting the research here,
+including AI coding agents that wrote the system (ACM Policy on Authorship).
+
+\section{Evaluation}
+The evidence for each claim. Anything that has not been done stays in a
+\placeholder{what is missing}.
+
+\section{Discussion}
+What the results mean, for whom, and their limits.
+
+\section{Limitations}
+
+\section{Conclusion}
+
+%% Anonymous submissions omit acknowledgments.
+%% \begin{acks}
+%% \end{acks}
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\end{document}

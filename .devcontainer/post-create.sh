@@ -9,6 +9,9 @@ python3 -m pip install --user --quiet -r requirements.txt
 echo "Installing the Codex CLI ..."
 npm install -g --silent @openai/codex
 
+echo "Installing Tectonic (LaTeX) for CHI papers ..."
+bash .devcontainer/install-tectonic.sh || echo "Tectonic install failed; run: bash .devcontainer/install-tectonic.sh"
+
 # Point Codex at U-M GPT Toolkit if a key was provided as a Codespaces secret.
 bin/revibe configure --quiet || true
 
